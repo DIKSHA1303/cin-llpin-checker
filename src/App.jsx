@@ -243,8 +243,8 @@ function App() {
       </main>
 
       <footer className="footer">
-        <span>© 2026 FileSure</span>
-        <span>Company & LLP Identifier Checker</span>
+        <span>Developed by Diksha Gadhave </span>
+        <span>Assignment for Filesure</span>
       </footer>
     </div>
   );
