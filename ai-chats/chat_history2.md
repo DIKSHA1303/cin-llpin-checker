@@ -1,1284 +1,116 @@
-# CIN checker breakdown (1)
-
-_Converted by script from a PDF export of this ChatGPT conversation. Wording is taken from the PDF text; layout (tables, diagrams, line wrapping) may differ from the original._
-
-CIN checker breakdown (1)
+# CIN & LLPIN Checker: ChatGPT conversation
 
 ---
 
 ## You
 
-Now after validation we need to actually show what the CIN means. For example listed/unlisted, state, incorporation year, company type and whether its public or private.  
-Can you implement the extraction part and make sure it only extracts details when the format is valid?
+> Make sure CIN and LLPIN have separate validation logic and don't accept random strings just because their length is correct.
 
-Worked for 30s
-
----
-
-## ChatGPT
-
-Yes. We'll now separate **CIN validation** from **CIN extraction** .
-
-The idea is:
-
-`validateCIN.js` checks whether the CIN follows the required structure. `parseCIN.js` extracts the information from a structurally valid CIN.  
-`companyTypes.js` translates recognised company-type codes into readable descriptions.
-
-Most importantly, an invalid CIN will never receive extracted company details.
-
-We'll also distinguish between a company's legal type and its listing status. For example, `L` means listed, while `PLC` indicates a public limited company classification. They are two different pieces of information.
-
-### 1. Create `companyTypes.js`
-
-Go to:
-
-`src` → `data` → `companyTypes.js`
-
-This file will translate the three-letter CIN classification code into a readable company type.
-
-We'll start with documented common codes. This is an initial reference list, not a complete official list of every historical classification.
-
-Replace the empty file with:
-
-```
-export const companyTypes = {
-  PLC: {
-    description: "Public Limited Indian Non-government Company",
-    publicPrivate: "Public"
-  },
-
-  PTC: {
-    description: "Private Limited Indian Non-government Company",
-    publicPrivate: "Private"
-  },
-
-  GOI: {
-    description: "Union Government Company",
-    publicPrivate: "Government-owned"
-  },
-
-  SGC: {
-    description: "State Government Company",
-    publicPrivate: "Government-owned"
-  },
-
-  FLC: {
-    description: "Public Limited Foreign Company",
-    publicPrivate: "Public"
-  },
-
-  FTC: {
-    description: "Private Limited Foreign Company",
-    publicPrivate: "Private"
-  },
-
-  ULL: {
-    description: "Unlimited Liability Public Company",
-    publicPrivate: "Public"
-  },
-
-  ULT: {
-    description: "Unlimited Liability Private Company",
-    publicPrivate: "Private"
-  },
-
-  GAP: {
-    description: "Guarantee and Association Public Company",
-    publicPrivate: "Public"
-  },
-
-  GAT: {
-    description: "Guarantee and Association Private Company",
-    publicPrivate: "Private"
-  },
-
-  NPL: {
-    description: "Section 25 Company (legacy classification)",
-    publicPrivate: "Not determined"
-  }
-};
-```
-
-These codes are documented in government Annual Survey of Industries reference material. The `NPL` description refers to the legacy Section 25 classification, not an automatic confirmation of a company's current Section 8 status. mahaces.ma… +1
-
-### 2. Create `parseCIN.js`
-
-Go to:
-
-`src` → `validators` → `parseCIN.js`
-
-This file will extract information from the six CIN sections.
-
-```
-import { stateCodes } from "../data/stateCodes";
-import { companyTypes } from "../data/companyTypes";
-
-// Extract information from a structurally valid CIN.
-export function parseCIN(cin) {
-  const companyTypeCode = cin.slice(12, 15);
-
-  const companyType = companyTypes[companyTypeCode];
-
-  return {
-    listingStatusCode: cin[0],
-
-    listingStatus:
-      cin[0] === "L" ? "Listed" : "Unlisted",
-
-    industryCode: cin.slice(1, 6),
-
-    stateCode: cin.slice(6, 8),
-
-    state: stateCodes[cin.slice(6, 8)],
-
-    incorporationYear: cin.slice(8, 12),
-
-    companyTypeCode,
-
-    companyType:
-      companyType?.description || "Unrecognised company type code",
-
-    publicPrivate:
-      companyType?.publicPrivate || "Not determined",
-
-    companyTypeRecognised: Boolean(companyType),
-
-    registrationNumber: cin.slice(15, 21)
-  };
-}
-```
-
-Notice that we haven't added another set of validation rules here. This file assumes that `validateCIN.js` has already checked the input.
-
-### 3. Update `validateCIN.js`
-
-This is the important change.
-
-Currently, your validator extracts the sections before completing validation. We want to change that behaviour.
-
-Open:
-
-`src` → `validators` → `validateCIN.js`
-
-Replace its existing code with:
-
-```
-import { stateCodes } from "../data/stateCodes";
-import { parseCIN } from "./parseCIN";
-
-// Validate CIN structure before extracting its information.
-export function validateCIN(input) {
-  const cin = String(input ?? "").trim().toUpperCase();
-
-  const errors = [];
-
-  // Step 1: Check total length.
-  if (cin.length !== 21) {
-    return {
-      identifier: cin,
-      type: "CIN",
-      formatValid: false,
-      errors: [
-        {
-          field: "Length",
-          message: `CIN must contain exactly 21 characters. Received
-${cin.length}.`
-        }
-      ],
-      details: null
-    };
-  }
-
-  // Step 2: Extract sections temporarily for validation.
-  const sections = {
-    listingStatus: cin[0],
-    industryCode: cin.slice(1, 6),
-    stateCode: cin.slice(6, 8),
-    incorporationYear: cin.slice(8, 12),
-    companyTypeCode: cin.slice(12, 15),
-    registrationNumber: cin.slice(15, 21)
-  };
-
-  // Step 3: Validate listing status.
-  if (!["L", "U"].includes(sections.listingStatus)) {
-    errors.push({
-      field: "Listing status",
-      message: "First character must be L or U."
-    });
-  }
-
-  // Step 4: Validate industry code.
-  if (!/^\d{5}$/.test(sections.industryCode)) {
-    errors.push({
-      field: "Industry code",
-      message: "Industry code must contain exactly 5 digits."
-    });
-  }
-
-  // Step 5: Validate state code.
-  if (!/^[A-Z]{2}$/.test(sections.stateCode)) {
-    errors.push({
-      field: "State code",
-      message: "State code must contain exactly 2 letters."
-    });
-  } else if (!stateCodes[sections.stateCode]) {
-    errors.push({
-      field: "State code",
-      message: `Unrecognised state code: ${sections.stateCode}.`
-    });
-  }
-
-  // Step 6: Validate incorporation year.
-  if (!/^\d{4}$/.test(sections.incorporationYear)) {
-    errors.push({
-      field: "Incorporation year",
-      message: "Incorporation year must contain exactly 4 digits."
-    });
-  } else {
-    const year = Number(sections.incorporationYear);
-    const currentYear = new Date().getFullYear();
-
-    if (year === 0) {
-      errors.push({
-        field: "Incorporation year",
-        message: "Incorporation year cannot be 0000."
-      });
-    } else if (year > currentYear) {
-      errors.push({
-        field: "Incorporation year",
-        message: "Incorporation year cannot be in the future."
-      });
-    }
-  }
-
-  // Step 7: Validate company type code format.
-  if (!/^[A-Z]{3}$/.test(sections.companyTypeCode)) {
-    errors.push({
-      field: "Company type",
-      message: "Company type code must contain exactly 3 letters."
-    });
-  }
-
-  // Step 8: Validate registration number.
-  if (!/^\d{6}$/.test(sections.registrationNumber)) {
-    errors.push({
-      field: "Registration number",
-      message: "Registration number must contain exactly 6 digits."
-    });
-  }
-
-  // Step 9: Extract details only if validation passes.
-  const formatValid = errors.length === 0;
-
-  const details = formatValid
-    ? parseCIN(cin)
-    : null;
-  return {
-    identifier: cin,
-    type: "CIN",
-    formatValid,
-    errors,
-    details
-  };
-}
-```
-
-#### Why this change matters
-
-Look at these lines:
-
-```
-const formatValid = errors.length === 0;
-
-const details = formatValid
-  ? parseCIN(cin)
-  : null;
-```
-
-This means:
-
-If every structural check passes, `parseCIN()` runs.  
-If even one check fails, `details` becomes `null` .  
-We never show extracted company information for an invalid CIN.
-
-One deliberate distinction: an unknown three-letter company-type code doesn't automatically make the CIN structurally invalid. We can still recognise its position and pattern, but its meaning will be shown as unknown. This avoids rejecting potentially legitimate historical codes.
-
-### 4. Test the extraction
-
-Open your VS Code PowerShell terminal in the project folder.
-
-Run:
-
-```
-node --input-type=module -e
-"import('./src/validators/validateCIN.js').then(({validateCIN}) =>
-console.log(JSON.stringify(validateCIN('L17110MH1973PLC019786'), null, 2)))"
-```
-
-For the example CIN, the important part of the output should look like:
-
-```
-{
-  "identifier": "L17110MH1973PLC019786",
-  "type": "CIN",
-  "formatValid": true,
-  "errors": [],
-  "details": {
-    "listingStatus": "Listed",
-    "industryCode": "17110",
-    "stateCode": "MH",
-    "state": "Maharashtra",
-    "incorporationYear": "1973",
-    "companyTypeCode": "PLC",
-    "companyType": "Public Limited Indian Non-government Company",
-    "publicPrivate": "Public",
-    "companyTypeRecognised": true,
-    "registrationNumber": "019786"
-  }
-}
-```
-
-This is an illustrative expected output.
-
-### 5. Test invalid and less common cases
-
-Try these three inputs:
-
-| **CIN** | **Expected behaviour** |
-|---|---|
-| `X17110MH1973PLC019786` | Invalid listing status; details should be null |
-| `L17110ZZ1973PLC019786` | Invalid state; details should be null |
-| `U17110MH1973XYZ019786` | Structurally valid; unknown company-type meaning |
-
-You can run all three together:
-
-```
-node --input-type=module -e
-"import('./src/validators/validateCIN.js').then(({validateCIN}) => { for (const cin
-of ['X17110MH1973PLC019786','L17110ZZ1973PLC019786','U17110MH1973XYZ019786'])
-console.log(JSON.stringify(validateCIN(cin), null, 2)); })"
-```
-
-### 6. What we have now
-
-| **CIN validation** | **Implemented** |
-|---|---|
-
-`validateCIN.js`
-
-| **CIN extraction** | **Implemented** |
-|---|---|
-
-`parseCIN.js`
-
-| **Company type reference** | **Initial version** |
-|---|---|
-
-`companyTypes.js`
-
-**Extracted information**
-
-Listed / Unlisted  
-State and jurisdiction  
-Incorporation year  
-Company classification  
-Public / Private / Government-owned / Not determined  
-Industry code  
-ROC registration number
-
-**One limitation to remember:**`industryCode` currently returns the five-digit code, not its industry description. We can implement that separately using `industryCodes.js` and an appropriate NIC reference dataset.
-
-Also, these results mean the CIN has passed our format and supported reference checks. They do not establish that the company exists or that its current MCA records match the extracted information.
-
-#### Next, we should connect `validateIdentifier.js` so the application automatically chooses
-
-**the CIN or LLPIN validator.**
+Continued from Explain CIN Checker Assignment
 
 ---
 
 ## You
 
-Now both CIN and LLPIN validators are ready.  
-Next, we should connect validateIdentifier.js so the application automatically chooses the CIN or LLPIN validator based on the input.  
-I don't want to manually select the type. It should identify the format and call the correct validator.  
-Also make sure it returns the proper validation result and doesn't create confusion if the input is neither a valid CIN nor LLPIN. Show me how the files should import each other and what changes are needed. Don't rewrite the existing validators unnecessarily.
+> Now that CIN validation is done, let's extract its details too, like state, year, listing status and company type. Only show these details if the CIN is valid.
 
 ---
 
 ## ChatGPT
 
-Let's connect them now. We'll create a small **identifier router** that decides which validator to call based on the input.
+Now let's create a separate `parseCIN.js` file to extract the CIN details.
 
-We'll keep your existing `validateCIN.js` and `validateLLPIN.js` unchanged.
+We'll keep the responsibilities separate:
 
-### 1. How the files will connect
+- `validateCIN.js` checks whether the CIN is valid.
 
-The flow will look like this:
+- `parseCIN.js` extracts details only after validation succeeds.
 
-**User input**
-
-CIN or LLPIN
-
-**validateIdentifier.js**
-
-Identifies the likely identifier type
-
-| **CIN** | **LLPIN** |
-|---|---|
-| `validateCIN.js` | `validateLLPIN.js` |
-| Validation + extraction | Independent validation |
-
-**Standardised result**
-
-Valid, invalid or unrecognised identifier
-
-### 2. Implement `validateIdentifier.js`
-
-Open:
-
-`src` → `validators` → `validateIdentifier.js`
+### Step 1: Update `src/validators/parseCIN.js`
 
 Add this code:
 
-```
+```jsx
+import { stateCodes } from "../data/stateCodes";
+import { companyTypes } from "../data/companyTypes";
 import { validateCIN } from "./validateCIN";
-import { validateLLPIN } from "./validateLLPIN";
 
-// Identify the input and call the appropriate validator.
-export function validateIdentifier(input) {
-  const identifier = String(input ?? "").trim().toUpperCase();
+export const parseCIN = (input) => {
+  const cin = String(input ?? "").trim().toUpperCase();
 
-  // Handle empty input.
-  if (!identifier) {
+  // First check whether the CIN is valid
+  const result = validateCIN(cin);
+  if (!result.valid) {
     return {
-      identifier,
-      type: "Unknown",
-      formatValid: false,
-      errors: [
-        {
-          field: "Input",
-          message: "Please enter a CIN or LLPIN."
-        }
-      ],
-      details: null
+      valid: false,
+      errors: result.errors
     };
   }
 
-  // A CIN has 21 characters.
-  if (identifier.length === 21) {
-    return validateCIN(identifier);
-  }
-
-  // A domestic LLPIN uses a hyphen separator.
-  // Even if other characters are incorrect,
-  // send it to the LLPIN validator for detailed errors.
-  if (identifier.includes("-")) {
-    return validateLLPIN(identifier);
-  }
-
-  // An 8-character input may be an incorrectly
-  // structured LLPIN, so let its validator explain why.
-  if (identifier.length === 8) {
-    return validateLLPIN(identifier);
-  }
-
-  // Input does not match either identifier's
-  // basic identifying characteristics.
-  return {
-    identifier,
-    type: "Unknown",
-    formatValid: false,
-    errors: [
-      {
-        field: "Identifier type",
-        message: "Input does not match the expected CIN or LLPIN structure."
-      }
-    ],
-    details: null
-  };
-}
-```
-
-#### Why are we checking these conditions?
-
-| **Condition** | **Action** | **Reason** |
-|---|---|---|
-| 21 characters | CIN validator | CIN has 21 characters |
-| Contains `-` | LLPIN validator | Domestic LLPIN uses a hyphen |
-| 8 characters | LLPIN validator | Allows detailed errors for malformed 8-character inputs |
-| Anything else | Unknown | No sufficiently clear identifier pattern |
-
-This is intentional: we don't want every random string to be labelled as a CIN or LLPIN.
-
-For example, a 21-character input is treated as a CIN candidate, even if one of its characters is incorrect. That way, the CIN validator can explain the actual problem.
-
-### 3. How the imports work
-
-At the top of `validateIdentifier.js` , we have:
-
-```
-import { validateCIN } from "./validateCIN";
-import { validateLLPIN } from "./validateLLPIN";
-```
-
-The `./` means the files are in the same folder.
-
-Your structure should now be:
-
-```
-src/
-│
-├── validators/
-│   ├── validateIdentifier.js
-│   ├── validateCIN.js
-│   ├── validateLLPIN.js
-│   └── parseCIN.js
-│
-├── data/
-│   ├── stateCodes.js
-│   └── companyTypes.js
-```
-
-The other imports remain as they are:
-
-```
-validateIdentifier.js
-    ├── validateCIN.js
-    │      ├── stateCodes.js
-    │      └── parseCIN.js
-    │              ├── stateCodes.js
-    │              └── companyTypes.js
-    │
-    └── validateLLPIN.js
-```
-
-There is no need for the LLPIN validator to import anything from the CIN validator.
-
-### 4. Test the identifier router
-
-Run this command in your VS Code PowerShell terminal:
-
-```
-node --input-type=module -e
-"import('./src/validators/validateIdentifier.js').then(({validateIdentifier}) => {
-const inputs = ['L17110MH1973PLC019786', 'ABC-1234', 'X17110MH1973PLC019786',
-'ABC1234', 'HELLO', '']; for (const input of inputs) { const result =
-validateIdentifier(input); console.log('\nINPUT:', input);
-console.log(JSON.stringify(result, null, 2)); } })"
-```
-
-#### Expected behaviour
-
-| **Input** | **Detected type** | **Expected result** |
-|---|---|---|
-| `L17110MH1973PLC019786` | CIN | Valid format |
-| `ABC-1234` | LLPIN | Valid format |
-| `X17110MH1973PLC019786` | CIN | Invalid listing status |
-| `ABC1234` | Unknown | Does not match routing rules |
-| `HELLO` | Unknown | Unrecognised identifier |
-| Empty input | Unknown | Please enter an identifier |
-
-Notice that `ABC1234` is not silently accepted as an LLPIN. It is not a recognised LLPIN structure.
-
-### 5. One important design decision
-
-Our router is responsible only for identifying the likely identifier type and forwarding the input.
-
-It does not:
-
-Extract company information.  
-Duplicate CIN validation rules.  
-Duplicate LLPIN validation rules.  
-Decide whether an actual company or LLP exists.
-
-That keeps the architecture clean.
-
-**One limitation to be aware of:** malformed LLPINs without a hyphen and with a length other than eight characters may be classified as `Unknown` . That's a deliberate trade-off to avoid guessing the identifier type from arbitrary text.
-
-### Current progress
-
-| **CIN validator** | **Ready** |
-|---|---|
-| **CIN extraction** | **Ready** |
-| **LLPIN validator** | **Ready** |
-| **Identifier router** | **Implemented** |
-| **Batch processing** | **Next** |
-
-Once this test works, we'll implement `processBatch.js` so users can paste several CINs and LLPINs together, and each one will be validated independently.
-
----
-
-## You
-
-Implement processBatch.js to validate multiple CINs and LLPINs independently, handle blank lines and duplicates, and return structured results.
-
----
-
-## ChatGPT
-
-We'll keep `processBatch.js` separate from the individual validators. Its job is to take the full pasted text, split it into identifiers, clean up blank lines, detect duplicates, and call `validateIdentifier()` for each unique entry.
-
-**Important:** CIN and LLPIN validation will still happen independently through the router. This file won't duplicate or change either validator's rules.
-
-```
- src/utils/processBatch.js
-```
-
-Replace the empty file with this:
-
-```
-import { validateIdentifier } from "../validators/validateIdentifier";
-
-// Validate multiple CINs and LLPINs from pasted text.
-export function processBatch(input) {
-  // Make sure the input is a string.
-  const text = String(input ?? "");
-
-  // Handle completely empty input.
-  if (!text.trim()) {
-    return {
-      totalLines: 0,
-      blankLineCount: 0,
-      uniqueCount: 0,
-      duplicateCount: 0,
-      validCount: 0,
-      invalidCount: 0,
-      results: []
-    };
-  }
-
-  // Split input into individual lines.
-  const lines = text.split(/\r\n|\n|\r/);
-
-  const results = [];
-  const seen = new Map();
-
-  let blankLineCount = 0;
-  let duplicateCount = 0;
-  let validCount = 0;
-  let invalidCount = 0;
-
-  lines.forEach((line, index) => {
-    const identifier = line.trim().toUpperCase();
-
-    // Ignore blank lines.
-    if (!identifier) {
-      blankLineCount++;
-      return;
-    }
-
-    // Check whether this identifier appeared earlier.
-    if (seen.has(identifier)) {
-      const firstLine = seen.get(identifier);
-
-      duplicateCount++;
-
-      results.push({
-        ...firstLine.result,
-        lineNumber: index + 1,
-        duplicate: true,
-        duplicateOf: firstLine.lineNumber
-      });
-
-      return;
-    }
-    // Validate this identifier independently.
-    const validation = validateIdentifier(identifier);
-
-    const result = {
-      ...validation,
-      lineNumber: index + 1,
-      duplicate: false,
-      duplicateOf: null
-    };
-
-    results.push(result);
-
-    // Remember the first occurrence.
-    seen.set(identifier, {
-      lineNumber: index + 1,
-      result
-    });
-
-    // Count only unique identifiers.
-    if (validation.formatValid) {
-      validCount++;
-    } else {
-      invalidCount++;
-    }
-  });
+  // Extract details from their respective positions
+  const listingStatus = cin[0];
+  const stateCode = cin.substring(6, 8);
+  const incorporationYear = cin.substring(8, 12);
+  const companyType = cin.substring(12, 15);
 
   return {
-    totalLines: lines.length,
-    blankLineCount,
-    uniqueCount: seen.size,
-    duplicateCount,
-    validCount,
-    invalidCount,
-    results
+    valid: true,
+    details: {
+      entityType: "Company",
+      listingStatus:
+        listingStatus === "L" ? "Listed" : "Unlisted",
+      state: stateCodes[stateCode],
+      stateCode: stateCode,
+      incorporationYear: incorporationYear,
+      companyType: companyTypes[companyType]
+    }
   };
-}
+};
 ```
 
-#### How duplicate handling works
+### Step 2: Understand the extraction
 
-For example, suppose someone pastes:
+For example, consider:
 
-```
-L17110MH1973PLC019786
+`L17110MH1973PLC019786`
 
-ABC-1234
-L17110MH1973PLC019786
-XYZ12345
-```
+Extracted CIN details
 
-The function:
+Example output for the sample CIN
 
-1. Ignores the blank second line.
+Entity type Listing status Company Listed
 
-2. Validates the first CIN.
+State Incorporation year Maharashtra 1973
 
-3. Validates the LLPIN independently.
+Company type Public Limited Company
 
-4. Recognises the repeated CIN and marks it as a duplicate.
+### Step 3: Test it in `App.jsx`
 
-5. Sends `XYZ12345` through the appropriate identifier detection logic.
+Temporarily use:
 
-The duplicate is kept in `results` so the UI can show the original input order, but it is not validated or counted twice.
-
-#### Expected return structure
-
-| **Property** | **Meaning** |
-|---|---|
-| `totalLines` | Number of pasted lines |
-| `blankLineCount` | Number of ignored blank lines |
-| `uniqueCount` | Number of unique identifiers |
-| `duplicateCount` | Number of repeated entries |
-| `validCount` | Unique format-valid identifiers |
-| `invalidCount` | Unique format-invalid identifiers |
-| `results` | Individual validation results |
-
-Each item in `results` also contains:
-
-`lineNumber` : Original line number.  
-`identifier` : Normalised identifier.  
-`type` : CIN, LLPIN, or Unknown.  
-`formatValid` : Whether its format passed validation.  
-`errors` : Specific validation errors.  
-`details` : Extracted information when valid.  
-`duplicate` : Whether the entry is repeated.  
-`duplicateOf` : Line number of its first occurrence, or `null` .
-
-#### Test it
-
-From your project root, run:
-
-```
-node --input-type=module -e
-"import('./src/utils/processBatch.js').then(({processBatch}) =>
-console.log(JSON.stringify(processBatch('L17110MH1973PLC019786\n\nABC-
-1234\nL17110MH1973PLC019786\nXYZ12345'), null, 2)))"
-```
-
-This checks mixed identifiers, blank lines, duplicates and an unknown-format input.
-
-**One important distinction:**`formatValid: true` means the identifier follows the format rules. It does not confirm that the CIN or LLPIN exists in MCA records.
-
-Next, we can connect `processBatch()` to the React input area so pasted identifiers appear as individual result cards.
-
----
-
-## You
-
-connect processBatch() to the React input area
-
----
-
-## ChatGPT
-
-We'll connect it using this flow:
-
-```
-InputSection.jsx
-      ↓ pasted text
-    App.jsx
-      ↓ calls processBatch()
-  ResultsList.jsx
-      ↓
-  ResultCard.jsx
-```
-
-The validation logic stays in `processBatch.js` . React will only manage the input, trigger validation and display the results.
-
-#### Step 1: Show me your current React files
-
-Please paste the contents of:
-
-1. `src/App.jsx`
-
-2. `src/components/InputSection.jsx`
-
-I want to connect them to your existing code rather than replace your app with a new version. I'll also make sure the result cards show valid, invalid and duplicate entries correctly.
-
----
-
-## You
-
-Now the functionality is coming together. But i don't want the UI to look like a normal student project.  
-Imagine this is an actual tool on filesure.in which CAs and business owners will use.  
-Suggest a clean professional design. Something trustworthy, modern and simple. Avoid too many gradients and unnecessary animations.
-
----
-
-## ChatGPT
-
-For FileSure, I would avoid the typical student-project look: giant gradient headings, colourful cards, glowing buttons and excessive animations.
-
-Instead, design it like a **professional business verification dashboard** — something a CA, company secretary, accountant or business owner would feel comfortable using.
-
-My recommendation is a clean, light interface with navy, white and subtle blue accents.
-
-### Design direction: FileSure Identifier Checker
-
-**14**
-
-### 1. Colour palette
-
-Use a restrained colour system.
-
-| **#142B49** | **#2563EB** |
-|---|---|
-| Primary navy | Action blue |
-| **#F8FAFC** | **#FFFFFF** |
-| Page background | Cards and panels |
-| **#15803D** | **#DC2626** |
-| Valid status | Invalid status |
-
-Use green and red only for meaningful validation states, not as decorative colours.
-
-### 2. Overall page layout
-
-I suggest a simple top navigation, a central workspace and a results section.
-
-| **FileSure** / Identifier Checker | **Beta** |
-|---|---|
-
-### Company Identifier Checker
-
-Validate Indian company and LLP identification numbers in one place.
-
-**Enter identifiers**
-
-Paste one CIN or LLPIN per line.
-
-L17110MH1973PLC019786  
-ABC-1234  
-Paste more identifiers here...
-
-| One identifier per line | **Validate identifiers →** |  |
-|---|---|---|
-| **12** | **9** | **3** |
-| Total | Valid | Invalid |
-| **Validation results** | **Completed** |  |
-
-**L17110MH1973PLC019786**
-
-**Valid format** CIN · Maharashtra · 1973
-
-**ABC-1234**
-
-**Valid format** LLPIN · Registration format
-
-FileSure · Identifier format validation. MCA record verification is not implied.
-
-Illustrative layout concept, not a live interface.
-
-### 3. Main sections and what they should contain
-
-#### A. Header
-
-FileSure logo/name on the left.  
-Identifier Checker as the current tool.  
-Small Beta label if appropriate.  
-No unnecessary navigation menus.
-
-#### B. Input area
-
-This should be the main focus of the page.
-
-Clear heading and one-line explanation.  
-Large multiline textarea.  
-Placeholder showing CIN and LLPIN examples.  
-Validate button in blue.  
-Clear button as a secondary action.  
-Small helper text explaining one identifier per line.
-
-#### C. Summary cards
-
-After validation, show:
-
-| **Card** | **Information** |
-|---|---|
-| Total | Number of unique identifiers |
-| Valid | Format-valid identifiers |
-| Invalid | Format-invalid identifiers |
-| Duplicates | Repeated entries |
-
-Keep these cards compact. Avoid oversized numbers and bright backgrounds.
-
-#### D. Results table
-
-For a professional tool, I prefer a table over a collection of oversized cards on desktop.
-
-| **Identifier** | **Type** | **Status** | **Details** |
-|---|---|---|---|
-| CIN number | CIN | Valid format | Maharashtra |
-| LLPIN number | LLPIN | Valid format | Registration format |
-| Incorrect input | Unknown | Invalid | Wrong structure |
-
-Clicking a row could expand its detailed validation information.
-
-On mobile, these rows can become compact stacked cards.
-
-#### E. Detailed errors
-
-Don't simply show a red Invalid label.
-
-Show exactly what failed:
-
-Wrong length — expected 21 characters.  
-Invalid listing status — expected L or U.  
-Unrecognised state code.  
-Incorrect registration number format.
-
-This is particularly important for CAs and company professionals.
-
-### 4. Typography and spacing
-
-My suggestions:
-
-| **Element** | **Recommendation** |
-|---|---|
-| Font | Inter |
-| Main heading | 28–32px |
-| Section heading | 18–20px |
-| Body | 14–16px |
-| Helper text | 12–13px |
-| Border radius | 8–12px |
-| Card border | 1px subtle grey |
-| Page width | 1100–1200px |
-| Content spacing | Consistent 16–24px |
-
-Avoid excessive rounded corners. A business dashboard should feel structured rather than playful.
-
-### 5. Small details that make it feel like a real product
-
-Show a loading state while validation is processing.  
-Disable the validation button when the input is empty.  
-Show a useful empty state before the first validation.  
-Add an Export CSV button after results are available.  
-Make duplicate identifiers visually distinguishable.  
-Keep errors readable and close to the relevant identifier.  
-Include a disclaimer that format validation does not confirm MCA registration or current company status.  
-Ensure keyboard accessibility and mobile responsiveness.
-
-### 6. What I would avoid
-
-Purple/pink gradients.  
-Glassmorphism.  
-Animated backgrounds.  
-Huge hero illustrations.  
-Too many colours.  
-Emoji-heavy navigation.  
-A separate card for every tiny piece of information.  
-Fake verification badges implying official MCA confirmation.
-
-### My final recommendation
-
-Build the interface around three things:
-
-1. **Trust:** restrained colours, clear typography and consistent spacing.
-
-2. **Efficiency:** paste many identifiers and see results quickly.
-
-3. **Clarity:** explain exactly why an identifier passed or failed.
-
-The best direction is closer to a professional fintech/compliance dashboard than a typical AI- generated landing page.
-
-**Next step:** Share your current `App.jsx` and `index.css` . I can help implement this design in your existing React project without disturbing the validation logic you've already built.
-
----
-
-## You
-
-Let's build the main page now.  
-I want a large input area where users can paste multiple CINs or LLPINs, one per line. A clear check button and a results section below it.  
-Make the first screen very easy to understand without needing instructions. Use proper spacing and typography.
-
----
-
-## ChatGPT
-
-Let's build the main page with a professional FileSure-style layout. We'll keep it simple: users land on the page, see where to paste identifiers, click **Check identifiers** , and get their results underneath.
-
-We'll use your existing `processBatch()` function, so the validation logic stays separate from the UI.
-
-### 1. `src/App.jsx`
-
-Replace the contents with:
-
-```
-import { useState } from "react";
-import { processBatch } from "./utils/processBatch";
-import "./App.css";
+```jsx
+import { parseCIN } from "./validators/parseCIN";
 
 function App() {
-  const [input, setInput] = useState("");
-  const [batchResults, setBatchResults] = useState(null);
-  const [error, setError] = useState("");
+  const result = parseCIN("L17110MH1973PLC019786");
 
-  function handleCheck() {
-    if (!input.trim()) {
-      setError("Please enter at least one CIN or LLPIN.");
-      setBatchResults(null);
-      return;
-    }
-
-    const results = processBatch(input);
-
-    setBatchResults(results);
-    setError("");
-  }
-
-  function handleClear() {
-    setInput("");
-    setBatchResults(null);
-    setError("");
-  }
+  console.log(result);
 
   return (
-    <div className="app">
-      <header className="topbar">
-        <div className="brand">
-          <div className="brand-icon">F</div>
-          <span>FileSure</span>
-          <span className="brand-divider">/</span>
-          <span className="tool-name">Identifier Checker</span>
+    <div>
+      <h1>CIN Details</h1>
+
+      {result.valid ? (
+        <div>
+          <p>Entity: {result.details.entityType}</p>
+          <p>Listing Status: {result.details.listingStatus}</p>
+          <p>State: {result.details.state}</p>
+          <p>Year: {result.details.incorporationYear}</p>
+          <p>Company Type: {result.details.companyType}</p>
         </div>
-
-        <span className="beta-label">BETA</span>
-      </header>
-
-      <main className="main-content">
-        <section className="page-heading">
-          <p className="eyebrow">COMPANY & LLP TOOLS</p>
-          <h1>Identifier Checker</h1>
-          <p className="page-description">
-            Check the format of Indian Company Identification Numbers
-            (CINs) and Limited Liability Partnership Identification
-            Numbers (LLPINs) in one place.
-          </p>
-        </section>
-
-        <section className="input-panel">
-          <div className="section-heading">
-            <div>
-              <h2>Enter identifiers</h2>
-              <p>Paste your CINs or LLPINs below to get started.</p>
-            </div>
-            <span className="input-hint">One per line</span>
-          </div>
-
-          <textarea
-            value={input}
-            onChange={(event) => setInput(event.target.value)}
-            placeholder={
-              "Paste identifiers here...\n\nExample:\nL17110MH1973PLC019786\nABC-
-1234"
-            }
-            spellCheck="false"
-            aria-label="Enter CINs or LLPINs, one per line"
-          />
-
-          <div className="input-footer">
-            <span className="character-count">
-              {input.trim()
-                ? input.split(/\r\n|\n|\r/).filter(line => line.trim()).length
-                : 0}{" "}
-              non-empty lines
-            </span>
-
-            <div className="actions">
-              <button
-                className="clear-button"
-                onClick={handleClear}
-                type="button"
-              >
-                Clear
-              </button>
-
-              <button
-                className="check-button"
-                onClick={handleCheck}
-                type="button"
-              >
-                Check identifiers
-                <span aria-hidden="true"> →</span>
-              </button>
-            </div>
-          </div>
-
-          {error && (
-            <p className="error-message" role="alert">
-              {error}
-            </p>
-          )}
-        </section>
-
-        <section className="results-section" aria-live="polite">
-          {!batchResults ? (
-            <div className="empty-state">
-```
-
-`<div className="empty-icon">` ✓`</div>`
-
-```
-              <h2>Your results will appear here</h2>
-              <p>
-                Enter one or more identifiers above and select
-                "Check identifiers" to see the validation results.
-              </p>
-            </div>
-          ) : (
-            <>
-              <div className="results-heading">
-                <div>
-                  <h2>Validation results</h2>
-                  <p>
-                    {batchResults.uniqueCount} unique identifiers checked
-                  </p>
-                </div>
-                <span className="results-complete">Completed</span>
-              </div>
-
-              <div className="summary-grid">
-                <div className="summary-card">
-                  <span>Total unique</span>
-                  <strong>{batchResults.uniqueCount}</strong>
-                </div>
-
-                <div className="summary-card valid-summary">
-                  <span>Valid format</span>
-                  <strong>{batchResults.validCount}</strong>
-                </div>
-
-                <div className="summary-card invalid-summary">
-                  <span>Invalid format</span>
-                  <strong>{batchResults.invalidCount}</strong>
-                </div>
-
-                <div className="summary-card">
-                  <span>Duplicates</span>
-                  <strong>{batchResults.duplicateCount}</strong>
-                </div>
-              </div>
-
-              <div className="results-list">
-                {batchResults.results.map((result, index) => (
-                  <article
-                    className="result-item"
-                    key={`${result.lineNumber}-${index}`}
-                  >
-                    <div className="result-top">
-                      <div className="result-identifier">
-                        <span className="line-number">
-                          Line {result.lineNumber}
-                        </span>
-                        <h3>{result.identifier}</h3>
-                      </div>
-
-                      <span
-                        className={`status ${
-                          result.formatValid ? "status-valid" : "status-invalid"
-                        }`}
-                      >
-                        {result.formatValid ? "Valid format" : "Invalid format"}
-                      </span>
-                    </div>
-
-                    <div className="result-meta">
-                      <span>Type: {result.type}</span>
-
-                      {result.duplicate && (
-                        <span className="duplicate-label">
-                          Duplicate of line {result.duplicateOf}
-                        </span>
-                      )}
-                    </div>
-
-                    {result.details && (
-                      <div className="details-grid">
-                        {result.type === "CIN" && (
-                          <>
-                            <div>
-                              <span>Listing status</span>
-                              <strong>{result.details.listingStatus}</strong>
-                            </div>
-                            <div>
-                              <span>State</span>
-                              <strong>{result.details.state}</strong>
-                            </div>
-                            <div>
-                              <span>Incorporation year</span>
-                              <strong>{result.details.incorporationYear}</strong>
-                            </div>
-                            <div>
-                              <span>Company type</span>
-                              <strong>{result.details.companyType}</strong>
-                            </div>
-                          </>
-                        )}
-                        {result.type === "LLPIN" && (
-                          <div>
-                            <span>Registration number</span>
-                            <strong>
-                              {result.details.registrationNumber}
-                            </strong>
-                          </div>
-                        )}
-                      </div>
-                    )}
-
-                    {result.errors?.length > 0 && (
-                      <div className="validation-errors">
-                        <strong>Issues found</strong>
-                        <ul>
-                          {result.errors.map((item, errorIndex) => (
-                            <li key={errorIndex}>
-                              <span>{item.field}:</span> {item.message}
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                    )}
-                  </article>
-                ))}
-              </div>
-
-              <p className="results-disclaimer">
-                Format validation only. A valid format does not confirm
-                that an identifier exists in MCA records or that the
-                company or LLP is currently active.
-              </p>
-            </>
-          )}
-        </section>
-      </main>
-
-      <footer className="footer">
-        <span>© 2026 FileSure</span>
-        <span>Company & LLP Identifier Checker</span>
-      </footer>
+      ) : (
+        <p>{result.errors.join(", ")}</p>
+      )}
     </div>
   );
 }
@@ -1286,161 +118,1009 @@ function App() {
 export default App;
 ```
 
-### 2. `src/App.css`
+Important: Invalid CINs will never display extracted details. They will only display validation errors. Once this works, we can connect the parser to your actual result cards so users see these details in the main application.
 
-Replace the existing `App.css` contents with:
+---
 
+## You
+
+> Both validators are ready. Now connect them through `validateIdentifier.js` so it can automatically detect CIN or LLPIN and call the right validator. Don't change the existing validation logic.
+
+---
+
+## ChatGPT
+
+Let's create a separate `validateIdentifier.js` file that acts as the main entry point for both validators.
+
+We'll reuse your existing validation functions without changing their logic.
+
+### Step 1: Create the file
+
+Create:
+
+`src/validators/validateIdentifier.js`
+
+### Step 2: Add this code
+
+```jsx
+import { validateCIN } from "./validateCIN";
+import { validateLLPIN } from "./validateLLPIN";
+
+export const validateIdentifier = (input) => {
+  const value = String(input ?? "").trim().toUpperCase();
+
+  // CIN contains exactly 21 characters
+  if (value.length === 21) {
+    return {
+      type: "CIN",
+      ...validateCIN(value)
+    };
+  }
+  // LLPIN follows the AAA-1234 format
+  if (/^[A-Z]{3}-\d{4}$/.test(value)) {
+    return {
+      type: "LLPIN",
+      ...validateLLPIN(value)
+    };
+  }
+
+  return {
+    type: "UNKNOWN",
+    valid: false,
+    errors: [
+      "Invalid identifier format. Enter a valid CIN or LLPIN."
+    ]
+  };
+};
 ```
-/* Main application layout */
+
+### Step 3: How it works
+
+Input Detected type Action
+
+| Input | Detected type | Action |
+|---|---|---|
+| `L17110MH1973PLC019786` | CIN | Calls `validateCIN()` |
+| `AAA-1234` | LLPIN | Calls `validateLLPIN()` |
+| `AB12` | Unknown | Shows format error |
+
+Important: The CIN and LLPIN validators remain independent. This file only decides which validator to call.
+
+Also, a 21-character random string is sent to the CIN validator, not automatically accepted. The existing CIN validation rules still decide whether it is valid.
+
+### Step 4: Quick test
+
+Temporarily test it in `App.jsx` :
+
+```jsx
+import { validateIdentifier } from "./validators/validateIdentifier";
+
+console.log(validateIdentifier("L17110MH1973PLC019786"));
+console.log(validateIdentifier("AAA-1234"));
+console.log(validateIdentifier("ABC"));
+```
+
+Check your browser console to see the results.
+
+One thing to remember: This detects the identifier type based on its format and delegates validation. It does not verify whether the CIN or LLPIN exists in MCA records.
+
+Next, we can connect `validateIdentifier.js` to your React input so users can validate multiple CINs and LLPINs together.
+
+---
+
+## You
+
+> Create `processBatch.js` to check multiple CINs and LLPINs together. Handle blank lines and duplicates too.
+
+---
+
+## ChatGPT
+
+Let's create `processBatch.js` to handle multiple CINs and LLPINs in one go.
+
+It will:
+
+- Accept multiple identifiers, one per line.
+
+- Ignore blank lines.
+
+- Detect CIN or LLPIN automatically.
+
+- Validate each identifier using `validateIdentifier.js` .
+
+- Identify duplicates so the same identifier isn't unnecessarily validated again.
+
+- Keep the original input line number for each result.
+
+### Step 1: Create the file
+
+Create:
+
+`src/validators/processBatch.js`
+
+### Step 2: Add this code
+
+```jsx
+import { validateIdentifier } from "./validateIdentifier";
+
+export const processBatch = (input) => {
+  const lines = String(input ?? "").split(/\r?\n/);
+
+  const results = [];
+  const seen = new Map();
+
+  lines.forEach((line, index) => {
+    const value = line.trim().toUpperCase();
+
+    // Ignore blank lines
+    if (!value) {
+      return;
+    }
+
+    // Check for duplicates
+    if (seen.has(value)) {
+      results.push({
+        input: line.trim(),
+        lineNumber: index + 1,
+        duplicate: true,
+        duplicateOf: seen.get(value),
+        valid: false,
+        errors: [`Duplicate identifier. First entered on line ${seen.get(value)}.`]
+      });
+
+      return;
+    }
+
+    // Remember the first occurrence
+    seen.set(value, index + 1);
+
+    // Validate CIN or LLPIN
+    const validation = validateIdentifier(value);
+
+    results.push({
+      input: line.trim(),
+      lineNumber: index + 1,
+      duplicate: false,
+      ...validation
+    });
+  });
+
+  return results;
+};
+```
+
+### Step 3: Test it in `App.jsx`
+
+Temporarily replace your existing test with:
+
+```jsx
+import { processBatch } from "./validators/processBatch";
+
+function App() {
+  const sampleInput = `
+L17110MH1973PLC019786
+AAA-1234
+
+ABC-5678
+L17110MH1973PLC019786
+INVALID
+`;
+
+  const results = processBatch(sampleInput);
+
+  console.log(results);
+
+  return (
+    <div>
+      <h1>Batch Validation Test</h1>
+
+      {results.map((item, index) => (
+        <div key={index}>
+          <h3>{item.input}</h3>
+
+          <p>Type: {item.type || "Unknown"}</p>
+          {item.duplicate ? (
+            <p>Duplicate of line {item.duplicateOf}</p>
+          ) : (
+            <p>{item.valid ? "Valid" : "Invalid"}</p>
+          )}
+
+          {item.errors?.map((error, i) => (
+            <p key={i}>{error}</p>
+          ))}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export default App;
+```
+
+### Step 4: Expected behaviour
+
+| Input situation | Behaviour |
+|---|---|
+| Valid CIN | Validated using CIN validator |
+| Valid LLPIN | Validated using LLPIN validator |
+| Blank line | Ignored |
+| Duplicate CIN/LLPIN | Marked as duplicate |
+| Random string | Marked invalid |
+| Same identifier with lowercase letters | Treated as duplicate after normalization |
+
+Note: The first occurrence is validated normally. Later occurrences are marked as duplicates, even if the first occurrence was invalid.
+
+Once this works, we can connect batch processing to your main input area and display all results in a clean interface.
+
+---
+
+## You
+
+> Connect `processBatch()` with the React input area and show the results on the page.
+
+---
+
+## ChatGPT
+
+Now let's connect `processBatch()` to your React page so users can paste multiple CINs and LLPINs and see the validation results directly.
+
+We'll keep the existing validators unchanged.
+
+### Step 1: Update `src/App.jsx`
+
+Replace the existing temporary testing code with:
+
+```jsx
+import { useState } from "react";
+import { processBatch } from "./validators/processBatch";
+import "./App.css";
+
+function App() {
+  const [input, setInput] = useState("");
+  const [results, setResults] = useState([]);
+  const [submitted, setSubmitted] = useState(false);
+
+  const handleValidate = () => {
+    const batchResults = processBatch(input);
+
+    setResults(batchResults);
+    setSubmitted(true);
+  };
+
+  const handleClear = () => {
+    setInput("");
+    setResults([]);
+    setSubmitted(false);
+  };
+  return (
+    <div className="app">
+      <header className="header">
+        <h1>CIN & LLPIN Checker</h1>
+        <p>Validate company and LLP identification numbers.</p>
+      </header>
+
+      <main className="container">
+        <section className="input-section">
+          <h2>Enter Identifiers</h2>
+
+          <p>Enter one CIN or LLPIN per line.</p>
+
+          <textarea
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            placeholder={"Example:\nL17110MH1973PLC019786\nAAA-1234"}
+            rows={8}
+          />
+
+          <div className="button-group">
+            <button onClick={handleValidate}>
+              Validate Identifiers
+            </button>
+
+            <button onClick={handleClear} className="clear-button">
+              Clear
+            </button>
+          </div>
+        </section>
+
+        {submitted && (
+          <section className="results-section">
+            <h2>Validation Results</h2>
+
+            {results.length === 0 ? (
+              <p>No identifiers entered. Please enter at least one.</p>
+            ) : (
+              results.map((item, index) => (
+                <div
+                  className="result-card"
+                  key={`${item.lineNumber}-${index}`}
+                >
+                  <div className="result-heading">
+                    <h3>{item.input}</h3>
+
+                    <span className={
+                      item.duplicate
+                        ? "status duplicate"
+                        : item.valid
+                        ? "status valid"
+                        : "status invalid"
+                    }>
+                      {item.duplicate
+                        ? "Duplicate"
+                        : item.valid
+                        ? "Valid"
+                        : "Invalid"}
+                    </span>
+                  </div>
+
+                  <p>
+                    Type: {item.type || "Unknown"}
+                  </p>
+
+                  {item.duplicate && (
+                    <p>
+                      First entered on line {item.duplicateOf}.
+                    </p>
+                  )}
+
+                  {item.valid && item.details && (
+                    <div className="details">
+                      <p>Entity: {item.details.entityType}</p>
+                      <p>Listing Status: {item.details.listingStatus}</p>
+                      <p>State: {item.details.state}</p>
+                      <p>Incorporation Year: {item.details.incorporationYear}</p>
+                      <p>Company Type: {item.details.companyType}</p>
+                    </div>
+                  )}
+
+                  {item.errors?.length > 0 && (
+                    <ul className="errors">
+                      {item.errors.map((error, errorIndex) => (
+                        <li key={errorIndex}>{error}</li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              ))
+            )}
+          </section>
+        )}
+      </main>
+    </div>
+  );
+}
+
+export default App;
+```
+
+### Step 2: Add styling in `src/App.css`
+
+```css
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: Arial, sans-serif;
+  background: #f4f6f9;
+  color: #202938;
+}
 
 .app {
   min-height: 100vh;
-  background: #f7f9fc;
-  color: #172b45;
 }
+.header {
+  background: #172554;
+  color: white;
+  padding: 30px 20px;
+  text-align: center;
+}
+
+.header h1 {
+  margin: 0 0 10px;
+}
+
+.header p {
+  margin: 0;
+  color: #dbeafe;
+}
+
+.container {
+  width: 90%;
+  max-width: 850px;
+  margin: 35px auto;
+}
+
+.input-section,
+.results-section {
+  background: white;
+  padding: 25px;
+  border-radius: 10px;
+  margin-bottom: 25px;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.06);
+}
+
+textarea {
+  width: 100%;
+  padding: 14px;
+  margin-top: 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  font-size: 15px;
+  resize: vertical;
+}
+
+textarea:focus {
+  outline: 2px solid #93c5fd;
+  border-color: #2563eb;
+}
+
+.button-group {
+  display: flex;
+  gap: 12px;
+  margin-top: 15px;
+}
+
+button {
+  padding: 11px 20px;
+  border: none;
+  border-radius: 6px;
+  background: #2563eb;
+  color: white;
+  cursor: pointer;
+  font-size: 14px;
+}
+
+button:hover {
+  background: #1d4ed8;
+}
+
+.clear-button {
+  background: #64748b;
+}
+
+.clear-button:hover {
+  background: #475569;
+}
+
+.result-card {
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 18px;
+  margin-top: 15px;
+}
+
+.result-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.result-heading h3 {
+  overflow-wrap: anywhere;
+}
+
+.status {
+  padding: 5px 10px;
+  border-radius: 5px;
+  font-size: 13px;
+  font-weight: bold;
+}
+
+.valid {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.invalid {
+  background: #fee2e2;
+  color: #991b1b;
+}
+
+.duplicate {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.details {
+  background: #f8fafc;
+  padding: 10px 15px;
+  border-radius: 6px;
+  margin-top: 12px;
+}
+
+.details p {
+  margin: 8px 0;
+}
+
+.errors {
+  color: #b91c1c;
+  padding-left: 20px;
+}
+
+@media (max-width: 600px) {
+  .container {
+    width: 94%;
+    margin: 20px auto;
+  }
+
+  .input-section,
+  .results-section {
+    padding: 18px;
+  }
+
+  .button-group {
+    flex-direction: column;
+  }
+
+  button {
+    width: 100%;
+  }
+}
+```
+
+### Step 3: Run the project
+
+In your VS Code terminal:
+
+```bash
+npm run dev
+```
+
+Open the local URL shown in the terminal, usually `http://localhost:5173` .
+
+### Step 4: Check these cases
+
+- Enter a valid CIN and check whether its details appear.
+
+- Enter a valid LLPIN and check its validation result.
+
+- Enter an invalid CIN and check its error messages.
+
+- Enter blank lines between identifiers.
+
+- Enter the same identifier twice and check the duplicate message.
+
+- Click Clear and confirm that everything resets.
+
+One important correction to check: Your current `validateIdentifier.js` detects CIN by length and LLPIN by pattern. This is fine for routing to the appropriate validator, but the actual validity decision must always come from the separate validators.
+
+Once the page works, we can improve the result layout with summary counts for valid, invalid and duplicate identifiers.
+
+---
+
+## You
+
+> I want the UI to look like a real FileSure tool, not a college project. Keep it clean, professional and simple, without too many colours or animations.
+
+---
+
+## ChatGPT
+
+Let's give the CIN & LLPIN Checker a more professional, FileSure-style interface.
+
+The design direction will be:
+
+- Clean layout: white background with subtle grey sections.
+
+- Professional colours: navy, white and muted blue.
+
+- Simple typography: clear headings and readable text.
+
+- Better spacing: enough room between input, buttons and results.
+
+- Useful result cards: valid, invalid and duplicate statuses without flashy effects.
+
+- Responsive design: works on both laptop and mobile.
+
+We'll keep your existing validation logic and `processBatch()` unchanged. Only the UI will change.
+
+### 1. Update `src/App.jsx`
+
+Replace your current code with this version. It includes a compact header, batch input area, summary counts and professional result cards.
+
+```jsx
+import { useState } from "react";
+import { processBatch } from "./validators/processBatch";
+import "./App.css";
+
+function App() {
+  const [input, setInput] = useState("");
+  const [results, setResults] = useState([]);
+  const [submitted, setSubmitted] = useState(false);
+
+  const handleValidate = () => {
+    setResults(processBatch(input));
+    setSubmitted(true);
+  };
+
+  const handleClear = () => {
+    setInput("");
+    setResults([]);
+    setSubmitted(false);
+  };
+
+  const validCount = results.filter(
+    (item) => item.valid && !item.duplicate
+  ).length;
+
+  const invalidCount = results.filter(
+    (item) => !item.valid && !item.duplicate
+  ).length;
+
+  const duplicateCount = results.filter(
+    (item) => item.duplicate
+  ).length;
+
+  return (
+    <div className="app">
+      <header className="topbar">
+        <div className="brand">
+          <div className="brand-icon">F</div>
+          <span>FileSure</span>
+        </div>
+
+        <span className="tool-label">IDENTIFIER VALIDATOR</span>
+      </header>
+
+      <main className="main-container">
+        <section className="page-heading">
+          <p className="breadcrumb">TOOLS / VALIDATION</p>
+          <h1>CIN & LLPIN Checker</h1>
+          <p>
+            Validate company and LLP identification numbers
+            quickly and accurately.
+          </p>
+        </section>
+
+        <section className="input-panel">
+          <div className="section-heading">
+            <div>
+              <h2>Enter identifiers</h2>
+              <p>Paste one CIN or LLPIN per line.</p>
+            </div>
+
+            <span className="format-label">BATCH VALIDATION</span>
+          </div>
+
+          <textarea
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            placeholder={
+              "Enter identifiers here...\n\nL17110MH1973PLC019786\nAAA-1234"
+            }
+            spellCheck="false"
+          />
+
+          <div className="input-footer">
+            <span>
+              {input.split(/\r?\n/).filter((line) => line.trim()).length}
+              {" "}identifiers entered
+            </span>
+
+            <div className="actions">
+              <button
+                className="secondary-button"
+                onClick={handleClear}
+              >
+                Clear
+              </button>
+
+              <button
+                className="primary-button"
+                onClick={handleValidate}
+              >
+                Validate identifiers
+              </button>
+            </div>
+          </div>
+        </section>
+
+        {submitted && (
+          <section className="results-section">
+            <div className="results-heading">
+              <div>
+                <h2>Validation results</h2>
+                <p>
+                  {results.length} identifier(s) processed
+                </p>
+              </div>
+            </div>
+
+            {results.length > 0 && (
+              <div className="summary-grid">
+                <div className="summary-card">
+                  <span>Total processed</span>
+                  <strong>{results.length}</strong>
+                </div>
+
+                <div className="summary-card">
+                  <span>Valid</span>
+                  <strong>{validCount}</strong>
+                </div>
+
+                <div className="summary-card">
+                  <span>Invalid</span>
+                  <strong>{invalidCount}</strong>
+                </div>
+
+                <div className="summary-card">
+                  <span>Duplicates</span>
+                  <strong>{duplicateCount}</strong>
+                </div>
+              </div>
+            )}
+
+            {results.length === 0 ? (
+              <div className="empty-results">
+                <h3>No identifiers entered</h3>
+                <p>Enter at least one CIN or LLPIN to begin validation.</p>
+              </div>
+            ) : (
+              <div className="result-list">
+                {results.map((item, index) => (
+                  <article
+                    className="result-card"
+                    key={`${item.lineNumber}-${index}`}
+                  >
+                    <div className="result-top">
+                      <div>
+                        <span className="line-label">
+                          LINE {item.lineNumber}
+                        </span>
+                        <h3>{item.input}</h3>
+                      </div>
+                      <span
+                        className={`status ${
+                          item.duplicate
+                            ? "status-duplicate"
+                            : item.valid
+                            ? "status-valid"
+                            : "status-invalid"
+                        }`}
+                      >
+                        {item.duplicate
+                          ? "Duplicate"
+                          : item.valid
+                          ? "Valid"
+                          : "Invalid"}
+                      </span>
+                    </div>
+
+                    <div className="identifier-type">
+                      Identifier type: <strong>{item.type || "Unknown"}</strong>
+                    </div>
+
+                    {item.duplicate && (
+                      <p className="error-message">
+                        Duplicate of the identifier on line {item.duplicateOf}.
+                      </p>
+                    )}
+
+                    {item.valid && item.details && (
+                      <div className="details-grid">
+                        <div>
+                          <span>Entity type</span>
+                          <strong>{item.details.entityType}</strong>
+                        </div>
+
+                        <div>
+                          <span>Listing status</span>
+                          <strong>{item.details.listingStatus}</strong>
+                        </div>
+                        <div>
+                          <span>State</span>
+                          <strong>{item.details.state}</strong>
+                        </div>
+
+                        <div>
+                          <span>Incorporation year</span>
+                          <strong>{item.details.incorporationYear}</strong>
+                        </div>
+
+                        <div>
+                          <span>Company type</span>
+                          <strong>{item.details.companyType}</strong>
+                        </div>
+                      </div>
+                    )}
+
+                    {item.errors?.length > 0 && (
+                      <ul className="error-list">
+                        {item.errors.map((error, errorIndex) => (
+                          <li key={errorIndex}>{error}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </article>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
+
+        <footer className="page-footer">
+          FileSure Identifier Validator
+          <span>Format validation only · Not an MCA record lookup</span>
+        </footer>
+      </main>
+    </div>
+  );
+}
+export default App;
+```
+
+### 2. Update `src/App.css`
+
+Replace your existing CSS with this:
+
+```css
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: #f7f8fa;
+  color: #202b3c;
+  font-family: Inter, -apple-system, BlinkMacSystemFont,
+    "Segoe UI", sans-serif;
+  font-size: 14px;
+}
+
+button,
+textarea {
+  font: inherit;
+}
+
+.app {
+  min-height: 100vh;
+}
+
+/* Header */
 
 .topbar {
   height: 68px;
-  padding: 0 7%;
   background: #ffffff;
-  border-bottom: 1px solid #e5eaf0;
+  border-bottom: 1px solid #e7eaf0;
   display: flex;
   align-items: center;
   justify-content: space-between;
+  padding: 0 7%;
 }
 
 .brand {
   display: flex;
   align-items: center;
-  gap: 11px;
-  font-size: 19px;
+  gap: 10px;
+  font-size: 21px;
   font-weight: 700;
+  color: #172b4d;
+  letter-spacing: -0.5px;
 }
 
 .brand-icon {
-  width: 34px;
-  height: 34px;
-  border-radius: 8px;
-  background: #142b49;
-  color: #ffffff;
+  width: 32px;
+  height: 32px;
+  background: #203d65;
+  color: white;
+  border-radius: 7px;
   display: grid;
   place-items: center;
   font-size: 19px;
 }
 
-.brand-divider {
-  color: #cbd5e1;
+.tool-label {
+  color: #778398;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 1px;
 }
 
-.tool-name {
-  font-size: 14px;
-  font-weight: 500;
-  color: #64748b;
-}
+/* Main content */
 
-.beta-label {
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.8px;
-  color: #2563eb;
-  background: #eff6ff;
-  padding: 6px 10px;
-  border-radius: 5px;
-}
-
-.main-content {
-  width: min(100% - 40px, 1050px);
-  margin: 0 auto;
-  padding: 65px 0 80px;
+.main-container {
+  width: 88%;
+  max-width: 1050px;
+  margin: 45px auto;
 }
 
 .page-heading {
-  margin-bottom: 34px;
+  margin-bottom: 28px;
 }
-.eyebrow {
-  color: #2563eb;
+
+.breadcrumb {
+  color: #78869b;
   font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 1.2px;
-  margin-bottom: 12px;
+  font-weight: 600;
+  letter-spacing: 1px;
+  margin-bottom: 13px;
 }
 
 .page-heading h1 {
-  font-size: clamp(29px, 4vw, 38px);
-  letter-spacing: -1.2px;
-  margin-bottom: 12px;
-  color: #142b49;
+  font-size: 30px;
+  letter-spacing: -0.8px;
+  margin: 0 0 9px;
+  color: #172b4d;
 }
 
-.page-description {
-  max-width: 650px;
-  color: #64748b;
-  font-size: 15px;
-  line-height: 1.7;
+.page-heading > p:last-child {
+  color: #69778a;
+  margin: 0;
+  line-height: 1.6;
 }
 
 /* Input panel */
 
-.input-panel {
+.input-panel,
+.results-section {
   background: #ffffff;
-  border: 1px solid #e2e8f0;
-  border-radius: 12px;
-  padding: 28px;
-  box-shadow: 0 3px 12px rgba(15, 23, 42, 0.03);
+  border: 1px solid #e5e9ef;
+  border-radius: 9px;
+  padding: 25px;
+  margin-bottom: 25px;
 }
 
-.section-heading {
+.section-heading,
+.results-heading {
   display: flex;
-  justify-content: space-between;
   align-items: center;
+  justify-content: space-between;
   gap: 15px;
   margin-bottom: 20px;
 }
+
 .section-heading h2,
 .results-heading h2 {
-  font-size: 18px;
-  font-weight: 650;
-  margin-bottom: 6px;
+  color: #1d2d44;
+  font-size: 17px;
+  margin: 0 0 6px;
 }
 
 .section-heading p,
 .results-heading p {
-  color: #64748b;
+  color: #778398;
+  margin: 0;
   font-size: 13px;
 }
 
-.input-hint {
-  color: #64748b;
-  font-size: 12px;
-  background: #f1f5f9;
-  padding: 7px 11px;
-  border-radius: 5px;
+.format-label {
+  color: #526b8c;
+  background: #f0f4f9;
+  border: 1px solid #e1e8f0;
+  border-radius: 4px;
+  padding: 7px 10px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.6px;
 }
 
-.input-panel textarea {
+textarea {
   display: block;
   width: 100%;
-  min-height: 210px;
+  min-height: 190px;
   resize: vertical;
-  padding: 17px;
-  border: 1px solid #cbd5e1;
-  border-radius: 8px;
+  padding: 16px;
+  border: 1px solid #d9e0e8;
+  border-radius: 6px;
   outline: none;
-  color: #172b45;
+  color: #243449;
   background: #ffffff;
-  font-family: inherit;
-  font-size: 14px;
   line-height: 1.8;
-  transition: border-color 0.15s ease;
+  font-family: "Consolas", "Courier New", monospace;
+  font-size: 13px;
 }
 
-.input-panel textarea:focus {
-  border-color: #2563eb;
-  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.09);
+textarea:focus {
+  border-color: #7189aa;
+  box-shadow: 0 0 0 3px rgba(61, 91, 130, 0.08);
 }
 
-.input-panel textarea::placeholder {
-  color: #94a3b8;
+textarea::placeholder {
+  color: #a0a9b6;
 }
 
 .input-footer {
@@ -1448,12 +1128,13 @@ Replace the existing `App.css` contents with:
   justify-content: space-between;
   align-items: center;
   gap: 15px;
-  margin-top: 18px;
+  margin-top: 17px;
+  flex-wrap: wrap;
 }
 
-.character-count {
+.input-footer > span {
+  color: #7b8797;
   font-size: 12px;
-  color: #94a3b8;
 }
 
 .actions {
@@ -1461,301 +1142,232 @@ Replace the existing `App.css` contents with:
   gap: 10px;
 }
 
-.actions button {
-  border-radius: 7px;
-  padding: 11px 18px;
+button {
+  padding: 10px 17px;
+  border-radius: 5px;
+  cursor: pointer;
   font-size: 13px;
   font-weight: 600;
-  cursor: pointer;
   transition: background 0.15s ease;
 }
 
-.clear-button {
-  border: 1px solid #cbd5e1;
+.primary-button {
+  color: white;
+  background: #23456f;
+  border: 1px solid #23456f;
+}
+
+.primary-button:hover {
+  background: #193858;
+}
+
+.secondary-button {
+  color: #44546a;
   background: #ffffff;
-  color: #475569;
-}
-.clear-button:hover {
-  background: #f8fafc;
+  border: 1px solid #d7dee7;
 }
 
-.check-button {
-  border: 1px solid #2563eb;
-  background: #2563eb;
-  color: #ffffff;
+.secondary-button:hover {
+  background: #f4f6f8;
 }
 
-.check-button:hover {
-  background: #1d4ed8;
-}
-
-.error-message {
-  color: #dc2626;
-  font-size: 13px;
-  margin-top: 13px;
-}
-
-/* Results */
-
-.results-section {
-  margin-top: 42px;
-}
-
-.empty-state {
-  text-align: center;
-  padding: 48px 20px;
-  background: #ffffff;
-  border: 1px dashed #cbd5e1;
-  border-radius: 12px;
-}
-
-.empty-icon {
-  width: 42px;
-  height: 42px;
-  display: grid;
-  place-items: center;
-  margin: 0 auto 16px;
-  border-radius: 50%;
-  background: #eff6ff;
-  color: #2563eb;
-  font-size: 20px;
-}
-
-.empty-state h2 {
-  font-size: 16px;
-  margin-bottom: 9px;
-}
-
-.empty-state p {
-  max-width: 440px;
-  margin: 0 auto;
-  color: #64748b;
-  font-size: 13px;
-  line-height: 1.7;
-}
+/* Summary */
 
 .results-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 20px;
-}
-
-.results-complete {
-  background: #ecfdf3;
-  color: #15803d;
-  font-size: 12px;
-  font-weight: 600;
-  padding: 7px 11px;
-  border-radius: 6px;
+  margin-bottom: 18px;
 }
 
 .summary-grid {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
-  gap: 14px;
-  margin-bottom: 20px;
+  gap: 12px;
+  margin-bottom: 22px;
 }
 
 .summary-card {
+  border: 1px solid #e6eaf0;
+  border-radius: 6px;
+  padding: 15px;
   background: #ffffff;
-  border: 1px solid #e2e8f0;
-  border-radius: 9px;
-  padding: 18px;
 }
 
 .summary-card span {
   display: block;
-  color: #64748b;
+  color: #788598;
   font-size: 12px;
-  margin-bottom: 9px;
+  margin-bottom: 8px;
 }
 
 .summary-card strong {
-  font-size: 25px;
-  color: #142b49;
+  font-size: 23px;
+  color: #233b5b;
 }
 
-.valid-summary strong {
-  color: #15803d;
-}
+/* Result cards */
 
-.invalid-summary strong {
-  color: #dc2626;
-}
-
-.results-list {
+.result-list {
   display: flex;
   flex-direction: column;
   gap: 13px;
 }
 
-.result-item {
+.result-card {
+  border: 1px solid #e5e9ef;
+  border-radius: 7px;
+  padding: 18px;
   background: #ffffff;
-  border: 1px solid #e2e8f0;
-  border-radius: 9px;
-  padding: 20px;
 }
 
 .result-top {
   display: flex;
+  align-items: center;
   justify-content: space-between;
-  align-items: flex-start;
   gap: 12px;
 }
 
-.line-number {
-  color: #94a3b8;
-  font-size: 11px;
+.line-label {
+  color: #8792a2;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.8px;
 }
 
-.result-identifier h3 {
-  margin-top: 6px;
-  font-size: 14px;
-  font-weight: 650;
+.result-top h3 {
+  font-family: "Consolas", "Courier New", monospace;
+  color: #263a55;
+  font-size: 15px;
+  margin: 7px 0;
   overflow-wrap: anywhere;
 }
 
 .status {
-  flex-shrink: 0;
-  padding: 6px 10px;
-  border-radius: 5px;
+  padding: 5px 10px;
+  border-radius: 4px;
   font-size: 11px;
-  font-weight: 650;
+  font-weight: 600;
+  white-space: nowrap;
 }
 
 .status-valid {
-  background: #ecfdf3;
-  color: #15803d;
+  color: #24633e;
+  background: #edf6f0;
 }
 
 .status-invalid {
-  background: #fef2f2;
-  color: #dc2626;
+  color: #a13c3c;
+  background: #fbefef;
 }
 
-.result-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 15px;
-  margin-top: 12px;
-  color: #64748b;
+.status-duplicate {
+  color: #85621d;
+  background: #f8f3e8;
+}
+
+.identifier-type {
+  color: #7b8797;
   font-size: 12px;
+  margin-top: 8px;
+}
+.identifier-type strong {
+  color: #40516a;
 }
 
-.duplicate-label {
-  color: #b45309;
-}
+/* Extracted details */
 
 .details-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 17px;
+  background: #f8f9fb;
+  border: 1px solid #edf0f4;
+  border-radius: 6px;
   padding: 17px;
-  margin-top: 18px;
-  background: #f8fafc;
-  border-radius: 7px;
-}
-
-.details-grid span,
-.details-grid strong {
-  display: block;
+  margin-top: 16px;
 }
 
 .details-grid span {
-  color: #64748b;
+  display: block;
+  color: #8792a2;
   font-size: 11px;
-  margin-bottom: 5px;
+  margin-bottom: 6px;
 }
 
 .details-grid strong {
+  color: #34465f;
   font-size: 13px;
   font-weight: 600;
 }
 
-.validation-errors {
-  background: #fff7f7;
-  border: 1px solid #fee2e2;
-  border-radius: 7px;
-  padding: 14px;
-  margin-top: 17px;
-  color: #991b1b;
-}
-
-.validation-errors > strong {
-  font-size: 12px;
-}
-
-.validation-errors ul {
-  padding-left: 18px;
-  margin-top: 9px;
-}
-
-.validation-errors li {
+.error-list {
+  color: #a13c3c;
+  padding-left: 19px;
+  margin: 13px 0 0;
   font-size: 12px;
   line-height: 1.7;
-  margin-bottom: 4px;
-  overflow-wrap: anywhere;
 }
 
-.validation-errors li span {
-  font-weight: 650;
-}
-
-.results-disclaimer {
-  margin-top: 20px;
+.error-message {
+  color: #85621d;
   font-size: 12px;
-  color: #64748b;
-  line-height: 1.6;
+  margin-top: 12px;
+}
+
+.empty-results {
+  text-align: center;
+  padding: 35px 15px;
+  color: #788598;
+}
+
+.empty-results h3 {
+  color: #34465f;
+  font-size: 15px;
 }
 
 /* Footer */
 
-.footer {
+.page-footer {
   display: flex;
   justify-content: space-between;
-  gap: 15px;
-  padding: 22px 7%;
-  border-top: 1px solid #e2e8f0;
-  background: #ffffff;
-  color: #94a3b8;
-  font-size: 12px;
+  gap: 10px;
+  flex-wrap: wrap;
+  color: #8792a2;
+  font-size: 11px;
+  padding: 12px 2px;
 }
 
 /* Responsive layout */
 
 @media (max-width: 650px) {
   .topbar {
-    padding: 0 20px;
+    padding: 0 5%;
     height: 60px;
   }
 
-  .brand {
-    gap: 7px;
-    font-size: 17px;
+  .tool-label {
+    font-size: 9px;
   }
 
-  .tool-name {
-    font-size: 11px;
+  .main-container {
+    width: 92%;
+    margin: 30px auto;
   }
 
-  .main-content {
-    padding-top: 40px;
+  .page-heading h1 {
+    font-size: 25px;
   }
 
-  .input-panel {
-    padding: 18px;
+  .input-panel,
+  .results-section {
+    padding: 17px;
   }
 
   .section-heading {
     align-items: flex-start;
+    flex-direction: column;
   }
 
-  .input-panel textarea {
-    min-height: 180px;
-  }
   .input-footer {
-    align-items: flex-start;
+    align-items: stretch;
     flex-direction: column;
   }
 
@@ -1769,143 +1381,657 @@ Replace the existing `App.css` contents with:
 
   .summary-grid {
     grid-template-columns: repeat(2, 1fr);
-    gap: 10px;
-  }
-
-  .result-top {
-    flex-direction: column;
   }
 
   .details-grid {
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(2, 1fr);
   }
 
-  .footer {
+  .page-footer {
     flex-direction: column;
-    padding: 20px;
   }
 }
 
 @media (max-width: 380px) {
-  .tool-name,
-  .brand-divider {
-    display: none;
-  }
-
   .details-grid {
     grid-template-columns: 1fr;
   }
+
+  .actions {
+    flex-direction: column;
+  }
 }
 ```
 
-### 3. `src/index.css`
+### 3. What the new interface changes
 
-Make sure the global CSS doesn't retain the default Vite styling. Replace it with:
+FileSure IDENTIFIER VALIDATOR
 
-```
-* {
-  box-sizing: border-box;
-  margin: 0;
-  padding: 0;
-}
+TOOLS / VALIDATION
 
-html {
-  font-family: Inter, "Segoe UI", Arial, sans-serif;
-  scroll-behavior: smooth;
-}
+CIN & LLPIN Checker
 
-body {
-  min-width: 320px;
-  background: #f7f9fc;
-  color: #172b45;
-  -webkit-font-smoothing: antialiased;
-}
+Validate company and LLP identification numbers quickly and accurately.
 
-button,
-textarea {
-  font: inherit;
-}
+- Enter identifiers
 
-button:focus-visible,
-textarea:focus-visible {
-  outline: 3px solid rgba(37, 99, 235, 0.25);
-  outline-offset: 2px;
-}
-```
+Paste one CIN or LLPIN per line.
 
-### 4. Run your project
+Enter identifiers here...
 
-In PowerShell, from your `cin-checker` folder:
+- L17110MH1973PLC019786 AAA-1234
 
-```
+Clear Validate identifiers
+
+Validation results
+
+Total processed Valid 12 8 Invalid Duplicates 3 1
+
+Illustrative layout preview, not live validation data.
+
+### 4. Run and check
+
+```bash
 npm run dev
 ```
 
-Open the local Vite URL, usually `http://localhost:5173` .
+Check that:
 
-### 5. Test these cases
+1. The input area is easy to use.
+2. Summary counts match the results.
+3. CIN details appear only for valid CINs.
+4. LLPIN results don't show irrelevant CIN details.
+5. Duplicate and invalid results remain distinguishable.
+6. The layout works on a narrow mobile screen.
 
-Paste one valid-format CIN.  
-Paste multiple CINs and LLPINs together.  
-Paste blank lines between identifiers.  
-Paste the same identifier twice.  
-Paste an invalid identifier.  
-Click Clear and confirm the results disappear.  
-Try the page at a narrow mobile width.
+Small product detail: The footer says "Format validation only · Not an MCA record lookup." Keep this because checking the structure of an identifier does not confirm that the company or LLP officially exists.
 
-**One implementation note:** this assumes your `processBatch.js` returns the structure we created earlier, including `uniqueCount` , `validCount` , `invalidCount` and `results` .
-
-Also, this UI deliberately says **Valid format** , not **Verified company** . That's important because the current project checks identifier structure, not live MCA records.
-
-If you encounter an error, share the exact terminal message or screenshot before changing more files.
+This gives the project a more restrained business-tool appearance rather than a typical student dashboard.
 
 ---
 
 ## You
 
-Now i want to put this online using Vercel.  
-I have never deployed this particular project before. Explain the steps one by one. Also tell me what changes are needed in vite configuration if any.  
-I want anyone to open the link without signing in.
+> Let's build the main page with a large input box, a check button and results below it. Make it easy to understand and use.
 
 ---
 
 ## ChatGPT
 
-You can deploy your CIN/LLPIN checker on Vercel and share a public link that anyone can open without signing in.
+Let's simplify the main page and make the input area the main focus. The user should immediately understand where to paste identifiers, how to check them, and where to find the results. We'll keep the FileSure branding and your existing `processBatch()` logic.
 
-Your project uses **React + Vite** , and its current validation runs entirely in the browser. That makes it a good fit for Vercel's static hosting.
+### 1. Main page layout
 
-I'll walk you through the GitHub-connected method, which is the better choice for a project you may need to update before your submission deadline.
+- F FileSure CIN & LLPIN CHECKER
 
-**One important distinction:** visitors won't need a Vercel or GitHub account to use your published website. You'll need your own Vercel account to manage the deployment.
+Check company identifiers
 
-### Step 1 — Check your project locally
+Enter CINs or LLPINs below to check their format and view the available details.
 
-Open PowerShell in your project folder:
+- Enter CIN / LLPIN
 
+One identifier per line. You can enter multiple identifiers.
+
+Paste your CINs or LLPINs here...
+
+Check identifiers
+
+Results
+
+Your validation results will appear here after checking.
+
+EXAMPLE RESULT
+
+- L17110MH1973PLC019786 Valid
+
+Type: CIN
+
+State: Maharashtra
+
+Year: 1973
+
+Listing status: Listed
+
+Illustrative page preview.
+
+### 2. Update `src/App.jsx`
+
+Replace your existing App.jsx with this simplified version:
+
+```jsx
+import { useState } from "react";
+import { processBatch } from "./validators/processBatch";
+import "./App.css";
+
+function App() {
+  const [input, setInput] = useState("");
+  const [results, setResults] = useState([]);
+  const [checked, setChecked] = useState(false);
+
+  const handleCheck = () => {
+    setResults(processBatch(input));
+    setChecked(true);
+  };
+
+  const handleClear = () => {
+    setInput("");
+    setResults([]);
+    setChecked(false);
+  };
+
+  return (
+    <div className="app">
+      <header className="topbar">
+        <div className="brand">
+          <div className="brand-icon">F</div>
+          <span>FileSure</span>
+        </div>
+        <span className="header-label">CIN & LLPIN CHECKER</span>
+      </header>
+
+      <main className="main-container">
+        <section className="intro">
+          <h1>Check company identifiers</h1>
+          <p>
+            Validate CINs and LLPINs and view their details
+            in one place.
+          </p>
+        </section>
+
+        <section className="input-panel">
+          <label htmlFor="identifier-input">
+            Enter CIN / LLPIN
+          </label>
+
+          <p className="helper-text">
+            Enter one identifier per line. Multiple identifiers
+            are supported.
+          </p>
+
+          <textarea
+            id="identifier-input"
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            placeholder={
+              "Paste your CINs or LLPINs here...\n\nL17110MH1973PLC019786\nAAA-
+1234"
+            }
+            spellCheck="false"
+          />
+
+          <div className="input-actions">
+            <span>
+              {input.split(/\r?\n/).filter(line => line.trim()).length}
+              {" "}identifiers entered
+            </span>
+
+            <div>
+              <button
+                className="clear-button"
+                onClick={handleClear}
+              >
+                Clear
+              </button>
+
+              <button
+                className="check-button"
+                onClick={handleCheck}
+              >
+                Check identifiers
+              </button>
+            </div>
+          </div>
+        </section>
+
+        {checked && (
+          <section className="results-section">
+            <h2>Results</h2>
+
+            {results.length === 0 ? (
+              <p className="empty-message">
+                No identifiers entered. Please enter at least one.
+              </p>
+            ) : (
+              results.map((item, index) => (
+                <article className="result-card" key={index}>
+                  <div className="result-header">
+                    <div>
+                      <span className="line-number">
+                        LINE {item.lineNumber}
+                      </span>
+                      <h3>{item.input}</h3>
+                    </div>
+
+                    <span className={`status ${
+                      item.duplicate
+                        ? "duplicate"
+                        : item.valid
+                        ? "valid"
+                        : "invalid"
+                    }`}>
+                      {item.duplicate
+                        ? "Duplicate"
+                        : item.valid
+                        ? "Valid"
+                        : "Invalid"}
+                    </span>
+                  </div>
+
+                  <p className="type-label">
+                    Identifier type: {item.type || "Unknown"}
+                  </p>
+
+                  {item.duplicate && (
+                    <p className="error-text">
+                      Duplicate of line {item.duplicateOf}.
+                    </p>
+                  )}
+
+                  {item.valid && item.details && (
+                    <div className="details">
+                      <div>
+                        <span>Entity type</span>
+                        <strong>{item.details.entityType}</strong>
+                      </div>
+                      <div>
+                        <span>Listing status</span>
+                        <strong>{item.details.listingStatus}</strong>
+                      </div>
+                      <div>
+                        <span>State</span>
+                        <strong>{item.details.state}</strong>
+                      </div>
+                      <div>
+                        <span>Incorporation year</span>
+                        <strong>{item.details.incorporationYear}</strong>
+                      </div>
+                      <div>
+                        <span>Company type</span>
+                        <strong>{item.details.companyType}</strong>
+                      </div>
+                    </div>
+                  )}
+
+                  {item.errors?.length > 0 && (
+                    <ul className="error-list">
+                      {item.errors.map((error, i) => (
+                        <li key={i}>{error}</li>
+                      ))}
+                    </ul>
+                  )}
+                </article>
+              ))
+            )}
+          </section>
+        )}
+
+        <footer>
+          FileSure · CIN & LLPIN Checker
+          <span>Format validation only. Not an official MCA lookup.</span>
+        </footer>
+      </main>
+    </div>
+  );
+}
+
+export default App;
 ```
-cd C:\Users\admin\Desktop\cin-checker
+
+### 3. Update `src/App.css`
+
+```css
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: Arial, sans-serif;
+  background: #f7f8fa;
+  color: #243247;
+}
+
+.app {
+  min-height: 100vh;
+}
+
+.topbar {
+  height: 65px;
+  background: white;
+  border-bottom: 1px solid #e5e9ef;
+  padding: 0 8%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 21px;
+  font-weight: bold;
+  color: #203957;
+}
+
+.brand-icon {
+  background: #23456f;
+  color: white;
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+}
+
+.header-label {
+  color: #7b8797;
+  font-size: 11px;
+  letter-spacing: 1px;
+}
+
+.main-container {
+  width: 90%;
+  max-width: 900px;
+  margin: 55px auto;
+}
+
+.intro {
+  margin-bottom: 28px;
+}
+
+.intro h1 {
+  font-size: 30px;
+  color: #1c304c;
+  margin: 0 0 10px;
+}
+
+.intro p {
+  color: #718096;
+  line-height: 1.6;
+  margin: 0;
+}
+
+.input-panel,
+.results-section {
+  background: white;
+  border: 1px solid #e2e7ee;
+  border-radius: 8px;
+  padding: 25px;
+  margin-bottom: 25px;
+}
+
+.input-panel label {
+  font-weight: bold;
+  font-size: 16px;
+}
+
+.helper-text {
+  font-size: 13px;
+  color: #7b8797;
+  margin: 9px 0 16px;
+}
+
+textarea {
+  width: 100%;
+  min-height: 210px;
+  padding: 16px;
+  resize: vertical;
+  border: 1px solid #d7dee8;
+  border-radius: 6px;
+  font-family: Consolas, monospace;
+  font-size: 14px;
+  line-height: 1.8;
+  outline: none;
+  color: #243247;
+}
+
+textarea:focus {
+  border-color: #55769d;
+}
+
+.input-actions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 15px;
+  margin-top: 17px;
+}
+
+.input-actions > span {
+  color: #8792a2;
+  font-size: 12px;
+}
+
+.input-actions > div {
+  display: flex;
+  gap: 10px;
+}
+
+button {
+  padding: 11px 17px;
+  border-radius: 5px;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.check-button {
+  background: #23456f;
+  border: 1px solid #23456f;
+  color: white;
+}
+
+.check-button:hover {
+  background: #193858;
+}
+
+.clear-button {
+  background: white;
+  border: 1px solid #d7dee8;
+  color: #43536a;
+}
+
+.clear-button:hover {
+  background: #f3f5f8;
+}
+
+.results-section h2 {
+  font-size: 19px;
+  margin: 0 0 18px;
+  color: #1c304c;
+}
+
+.result-card {
+  border: 1px solid #e2e7ee;
+  border-radius: 7px;
+  padding: 18px;
+  margin-bottom: 13px;
+}
+
+.result-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+
+.line-number {
+  color: #8792a2;
+  font-size: 10px;
+  letter-spacing: 0.7px;
+}
+
+.result-header h3 {
+  font-family: Consolas, monospace;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+  margin: 7px 0;
+}
+
+.status {
+  padding: 5px 10px;
+  font-size: 11px;
+  font-weight: bold;
+  border-radius: 4px;
+  white-space: nowrap;
+}
+
+.valid {
+  color: #24633e;
+  background: #edf6f0;
+}
+
+.invalid {
+  color: #a13c3c;
+  background: #fbefef;
+}
+
+.duplicate {
+  color: #85621d;
+  background: #f8f3e8;
+}
+
+.type-label {
+  font-size: 12px;
+  color: #778398;
+}
+
+.details {
+  background: #f8f9fb;
+  border: 1px solid #edf0f4;
+  border-radius: 6px;
+  padding: 16px;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 17px;
+  margin-top: 15px;
+}
+
+.details span {
+  display: block;
+  font-size: 11px;
+  color: #8792a2;
+  margin-bottom: 6px;
+}
+
+.details strong {
+  font-size: 13px;
+  color: #34465f;
+}
+
+.error-list,
+.error-text {
+  color: #a13c3c;
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.empty-message {
+  color: #778398;
+  padding: 15px 0;
+}
+
+footer {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  color: #8792a2;
+  font-size: 11px;
+  padding: 12px 0;
+}
+
+@media (max-width: 600px) {
+  .topbar {
+    padding: 0 5%;
+  }
+
+  .header-label {
+    font-size: 9px;
+  }
+
+  .main-container {
+    width: 92%;
+    margin: 35px auto;
+  }
+
+  .intro h1 {
+    font-size: 25px;
+  }
+
+  .input-panel,
+  .results-section {
+    padding: 17px;
+  }
+
+  .input-actions {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .input-actions > div {
+    width: 100%;
+  }
+  .input-actions button {
+    flex: 1;
+  }
+
+  .details {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  footer {
+    flex-direction: column;
+  }
+}
+
+@media (max-width: 380px) {
+  .details {
+    grid-template-columns: 1fr;
+  }
+}
 ```
 
-Run:
+### 4. Run your project
 
+```bash
+npm run dev
 ```
-npm run build
-```
 
-**Expected result**
+Your main user flow is now:
 
-Vite should create a `dist` folder containing your production website.
+1. User opens the FileSure checker.
+2. Pastes one or multiple identifiers.
+3. Clicks Check identifiers.
+4. Results appear immediately below the input.
+5. Valid CINs display their extracted company details; invalid and duplicate entries display their respective messages.
 
-If the build fails, fix the errors before deploying. You can share the complete terminal error with me.
+One important detail: LLPINs should not display CIN-specific fields such as state, listing status or incorporation year, because those details aren't encoded in the LLPIN format.
 
-### Step 2 — Check `vite.config.js`
+---
 
-Open `vite.config.js` in the project root.
+## You
 
-For a normal React + Vite project, it should look similar to this:
+> I want to deploy this project on Vercel. I've never deployed it before, so guide me step by step. Also tell me if I need to change anything in `vite.config.js`. The website should be public, so anyone can open it without signing in.
 
-```
+---
+
+## ChatGPT
+
+You can deploy your React + Vite CIN & LLPIN Checker on Vercel for free, using your existing GitHub repository.
+
+Once deployed, Vercel will give you a public website URL. Anyone with that URL can open the website without creating a Vercel account or signing in.
+
+We'll do this step by step, and I'll keep your existing project code intact.
+
+### Step 1: Check `vite.config.js`
+
+For a normal React + Vite project, you usually do not need to change anything.
+
+Your `vite.config.js` should look similar to this:
+
+```jsx
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 
@@ -1914,174 +2040,198 @@ export default defineConfig({
 });
 ```
 
-**Do you need to change anything? No** , if your existing configuration already looks like this.
+If yours already looks like this, leave it unchanged.
 
-Vercel detects Vite and uses the `dist` folder by default. Vercel Docu… +1
+### Step 2: Test your project before deployment
 
-You do not need to install a Vercel adapter or add a special Vite plugin.
+Open the VS Code terminal in your project folder:
 
-You also don't need a `vercel.json` file for your current single-page checker, as long as you're not using client-side routes such as `/about` or `/results` .
+```bash
+cd C:\Users\admin\Desktop\cin-checker
+```
 
-### Step 3 — Put your project on GitHub
+If your project is in a different folder, use that folder's path.
 
-If you already have a GitHub repository for this project, you can skip to Step 4.
+Run:
 
-Otherwise:
+```bash
+npm install
+npm run build
+```
 
-1. Open GitHub.
+The build should complete successfully and create a `dist` folder.
 
-2. Sign in to your account.
+Expected result
 
-3. Select **New repository** .
-
-4. Give it a name such as `cin-llpin-checker` .
-
-5. Choose **Public** if you want the source code to be publicly accessible too.
-
-6. Create the repository.
-
-Now return to PowerShell in your `cin-checker` folder.
-
-Run these commands one at a time:
+✓ built in ...
 
 ```
-git init
+dist/
+```
+
+If you get an error, fix it before deploying. You can share the error with me.
+
+Also, check `package.json` and make sure it contains:
+
+```json
+"scripts": {
+  "dev": "vite",
+  "build": "vite build",
+  "preview": "vite preview"
+}
+```
+
+### Step 3: Push your latest code to GitHub
+
+Vercel can connect directly to GitHub and automatically deploy your project whenever you push new changes. Vercel Docu… +1
+
+In your VS Code terminal:
+
+```bash
+git status
+```
+
+Then:
+
+```bash
 git add .
-git commit -m "Initial CIN and LLPIN checker"
-git branch -M main
+git commit -m "Prepare project for deployment"
+git push origin main
 ```
 
-Connect your repository. Replace the URL below with your actual GitHub repository URL:
+If Git says there is nothing to commit, that's okay.
 
-```
-git remote add origin https://github.com/YOUR-USERNAME/cin-llpin-checker.git
-git push -u origin main
-```
+Make sure your latest `App.jsx` , `App.css` and validator files are present in the repository.
 
-If Git asks you to authenticate, follow GitHub's sign-in process.
+### Step 4: Create your Vercel account
 
-**Before pushing:** make sure you haven't included private credentials, API keys or personal files. Keep `node_modules` and `dist` out of Git; Vite can rebuild `dist` during deployment.
+Vercel
 
-### Step 4 — Import the repository into Vercel
+Hosting platform for your React website Open Vercel signup
+
+1. Open the Vercel signup page.
+2. Choose Continue with GitHub.
+3. Sign in to your GitHub account.
+4. Authorize the GitHub connection.
+
+You need an account to manage and deploy your project. However, people visiting your finished website will not need a Vercel or GitHub account.
+
+### Step 5: Import your GitHub repository
 
 1. Open Vercel – Add New Project.
+2. Find your CIN & LLPIN Checker repository.
+3. Click Import.
 
-2. Sign in or create your Vercel account.
+Choose the repository that contains your React and Vite project.
 
-3. Choose **Continue with GitHub** and authorise access.
+### Step 6: Configure deployment settings
 
-4. Find your `cin-llpin-checker` repository.
+Vercel should automatically detect Vite.
 
-5. Click **Import** .
+Use these settings:
 
-### Step 5 — Configure the deployment
+Project configuration
 
-Vercel should detect your project as Vite. Check these settings before deploying:
+Project Name cin-llpin-checker
 
-**Project configuration**
+Framework Preset Vite Root Directory ./
 
-| Framework Preset | **Vite** |
-|---|---|
-| Root Directory | `./` |
-| Build Command | `npm run build` |
-| Output Directory | `dist` |
-| Install Command | `npm install` |
+Build Command `npm run build`
 
-These settings assume your package.json is at the root of the GitHub repository.
+Output Directory `dist`
 
-You don't need to add environment variables for the current frontend-only validator.
+Install Command `npm install`
 
-Click **Deploy** .
+Environment Variables
 
-Vercel will install dependencies, run the build and publish the generated website.
+None required for your current frontend-only project.
 
-Vercel Docu… +1
+You don't need to add any environment variables because your current validation logic runs in the browser.
 
-### Step 6 — Make sure visitors don't need to sign in
+These are the standard Vite deployment settings documented by Vercel. Vercel Docu… +1
+
+### Step 7: Deploy
+
+Click the Deploy button.
+
+Vercel will:
+
+1. Download your GitHub repository.
+2. Install the required packages.
+3. Run npm run build .
+4. Generate the production website.
+5. Publish your website.
+
+Wait until the deployment finishes successfully.
+
+### Step 8: Make sure your website is public
+
+Public access
 
 After deployment:
 
-1. Open your project in the Vercel dashboard.
+1. Open your Vercel project dashboard.
+2. Go to Settings → Deployment Protection.
+3. Check that Vercel Authentication or password protection is not enabled for your Production deployment.
 
-2. Go to **Settings → Deployment Protection** .
+4. Open your production domain in an incognito/private browser window.
 
-3. Check that public production deployments aren't protected by Vercel Authentication.
+Your website should open without asking visitors to sign in.
 
-4. If you see password protection enabled for the production deployment, disable it.
-
-Your production URL should be accessible to visitors without a Vercel login. Vercel Docu… +1
-
-### Step 7 — Test your live website
-
-When deployment finishes, Vercel will show a URL similar to:
+Your URL will look something like:
 
 ```
- https://cin-llpin-checker.vercel.app
+https://cin-llpin-checker.vercel.app
 ```
 
-Open that URL in:
+This is only an example; Vercel will assign the actual URL.
 
-An incognito/private browser window.  
-Your phone browser.  
-Another browser where you aren't signed in.
+You can share that URL with anyone, including your assignment evaluator.
 
-Test the following:
+### Step 9: Test the deployed website
 
-The homepage opens without a login screen.  
-You can paste multiple CINs and LLPINs.  
-Validation results appear correctly.  
-Invalid inputs show useful errors.  
-Duplicate entries are identified.  
-The Clear button works.  
-The page fits a mobile screen.
+Before submitting, check these things:
 
-### Step 8 — How to update your website later
+- Website opens in an incognito window.
 
-This is one of the advantages of connecting GitHub.
+- CIN validation works.
 
-Whenever you change your code, run:
+- LLPIN validation works.
 
+- Multiple identifiers work.
+
+- Blank lines are ignored.
+
+- Duplicate identifiers are detected.
+
+- Invalid identifiers show proper error messages.
+
+- Valid CIN details appear correctly.
+
+- Mobile layout works.
+
+### How future updates will work
+
+One useful feature of Vercel is automatic deployment.
+
+Edit your code in VS Code
+
+Push changes to GitHub git push origin main
+
+Vercel automatically rebuilds
+
+Updated public website
+
+Live
+
+### Let's do the first deployment together
+
+Start with Step 2 and run:
+
+```bash
+npm run build
 ```
-git add .
-git commit -m "Improve identifier checker"
-git push
-```
 
-Vercel automatically builds and deploys the latest changes from your connected production
+Tell me whether it succeeds or shows an error. We can then move to GitHub and Vercel without skipping any steps.
 
-| branch. | Vite +1 |
-|---|---|
-
-### Your deployment checklist
-
-| **Deployment progress** | **0/9 completed** |
-|---|---|
-
-Local npm run build succeeds
-
-vite.config.js checked  
-GitHub repository created and code pushed
-
-GitHub repository connected to Vercel
-
-Build command is npm run build
-
-Output directory is dist
-
-Production deployment is public
-
-Live link tested in incognito mode
-
-Live link tested on mobile
-
-**My recommendation:** use the GitHub + Vercel method rather than a temporary deployment. Temporary Vercel links can expire, whereas a claimed project connected to GitHub is much
-
-more suitable for your submission. Vercel Docu… +1
-
-Once deployed, you'll have two separate things to submit:
-
-1. **Live website:** your public `.vercel.app` link.
-
-2. **Source code:** your public GitHub repository link.
-
-Start with Step 1 and run `npm run build` . If it succeeds, proceed to GitHub.
+Official guide: Vercel – Deploying Vite projects.
